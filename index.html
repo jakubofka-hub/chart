@@ -438,29 +438,58 @@ const W = '[\\p{L}\\p{N}_]';
 const fw = s => s.replace(/\\w/g, W);
 const B1 = '(?<![\\p{L}\\p{N}_])', B2 = '(?![\\p{L}\\p{N}_])';
 
+/* ===== СИНОНИМЫ: сюда добавляй слова ровно так, как их слышит браузер (маленькими буквами) =====
+   pos   — слова для позиций; rank — слова для карт (начало слова);
+   suited / offsuit — слова для масти (начало слова). */
+const SYN = {
+  pos: {
+    UTG: ["отг", "otg", "утж", "ютг", "ТГ", "удк",],
+    HJ:  ["хэтчбек", "хетчбек", "хатчбек", "hatchback", "hijack", "highjack", "хайджак", "хай жак"],
+    CO:  ["котов", "кот", "кутов"],
+    BTN: ["батом", "баттом", "батон", "баттон", "батт", "Button", ],
+    SB:  [],
+    BB:  []
+  },
+  rank: { A: ["Tools", "tuesday",], K: [], Q: ["дом", "дома"], J: [], T: [], "9": [], "8": [], "7": [], "6": [], "5": [], "4": [], "3": [], "2": [] },
+  suited: ["сьют", "suit", "с", "s"],
+  offsuit: ["оф"]
+};
+const esc = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s?');
+const synPat = c => (SYN.pos[c] || []).map(w => esc(w) + '\\w*').join('|');
+
 const POS_PATTERNS = [
-  ["UTG", "utg\\w*|утг\\w*|утж\\w*|ютг\\w*|ют[иы]\\s?дж[иы]\\w*|андер\\s?зе\\s?ган"],
-  ["HJ",  "hj|хж|хай\\s?дж[еэ]к\\w*|хай\\s?дж[еэ]й\\w*|хи\\s?дж[еэ]й|эйч\\s?дж[еэ]й"],
-  ["CO",  "co|cutoff|к[аэ]т+\\s?оф+\\w*|кутоф+\\w*|ко"],
-  ["BTN", "btn|бтн\\w*|button|бат+он\\w*|бат+н\\w*|кнопк\\w*|дилер\\w*"],
+  ["UTG", "utg\\w*|утг\\w*|ют[иы]\\s?дж[иы]\\w*|андер\\s?зе\\s?ган"],
+  ["HJ",  "hj|хж|ха[йи]\\s?д?ж[еэаи][кй]\\w*|хи\\s?дж[еэ]й|эйч\\s?дж[еэ]й|h(i|igh)\\s?jack\\w*"],
+  ["CO",  "co|cutoff|к[аоэ]т+(\\s?[оа]ф+\\w*|[оа]?в\\w*|ы)?|кутоф+\\w*|ко"],
+  ["BTN", "btn|бтн\\w*|button|бат+о\\w*|бат+н\\w*|кнопк\\w*|дилер\\w*"],
   ["SB",  "sb|сб|смол+\\w*|малый|малого|эсби"],
   ["BB",  "bb|бб|биг\\w*|больш\\w+|биби"]
-].map(([c, p]) => [c, new RegExp(B1 + '(' + fw(p) + ')' + B2, 'gu')]);
+].map(([c, p]) => {
+  const extra = synPat(c);
+  return [c, new RegExp(B1 + '(' + fw(extra ? p + '|' + extra : p) + ')' + B2, 'gu')];
+});
 
-const FACE = [
+const FACE_BASE = [
   [/^(королев|queen|квин)/, "Q"], [/^(коро|каро|king|кинг)/, "K"], [/^(туз|ace|эйс)/, "A"],
-  [/^дам/, "Q"], [/^(вал|jack|джек)/, "J"], [/^(десят|ten$|тен$|10$)/, "T"],
+  [/^(дам|дом)/, "Q"], [/^(вал|jack|джек)/, "J"], [/^(десят|ten$|тен$|10$)/, "T"],
   [/^(девят|9$)/, "9"], [/^(восьм|восем|8$)/, "8"], [/^(сем|7$)/, "7"], [/^(шест|6$)/, "6"],
   [/^(пят|5$)/, "5"], [/^(четыр|четвер|4$)/, "4"], [/^(трой|три$|3$)/, "3"],
   [/^(двойк|дв[аеo]$|2$)/, "2"]
 ];
+const FACE = [
+  ...Object.entries(SYN.rank).filter(([, w]) => w.length).map(([r, w]) => [new RegExp('^(' + w.map(esc).join('|') + ')'), r]),
+  ...FACE_BASE
+];
 const PLURAL = /^(туз(ы|ов)|коро(ли|лей)|каро(ли|лей)|дам(ы|$)|вал[е]т(ы|ов)|(десят|девят|восьм|сем|шест|пят|четвер|трой|двой)(ки|ок)|семер(ки|ок)|восьмер(ки|ок)|девятк(и|ок)|шестер(ки|ок)|пятер(ки|ок)|четвер(ки|ок))/;
 const OFFSUIT = /^(оф+с?ь?ют|оф+сют|разн|offsuit|off$|o$)/;
-const SUITED = /^(сь?ютед|сьют|сют|суит|одномаст|одной|suited|s$)/;
+const SUITED = /^(сь?ютед|сьют|сют|суит|одномаст|одной|suit|s$)/;
+const isOff = t => OFFSUIT.test(t) || SYN.offsuit.some(w => t.startsWith(w));
+const isSuited = t => SUITED.test(t) || SYN.suited.some(w => t.startsWith(w));
 
 function norm(text) {
   let t = text.toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ');
   t = t.replace(/[^\p{L}\p{N}_\s]/gu, ' ');
+  t = t.replace(/(\d)(?=(suit|off|сьют|сют|оф))/gu, '$1 ');          // "2suit" -> "2 suit"
   t = t.replace(new RegExp(B1 + '(три|3|четыре|4)\\s?бет' + W + '*', 'gu'), ' ');
   return t;
 }
@@ -479,9 +508,10 @@ function rankOf(tok) {
 
 function parseHand(t) {
   const toks = t.split(/\s+/).filter(Boolean);
-  let ranks = [], suit = null, pair = false;
+  let ranks = [], suit = null, pair = false, lastOff = false;
   for (let i = 0; i < toks.length; i++) {
     const tok = toks[i];
+    const wasOff = lastOff; lastOff = false;
     const m = tok.match(/^([akqjt2-9])([akqjt2-9])([so]?)$/);
     if (m && !ranks.length) { ranks = [m[1].toUpperCase(), m[2].toUpperCase()]; suit = m[3] || null; continue; }
     if (/^\d{3,}$/.test(tok)) {            // браузер склеил числа: "109" -> T9
@@ -494,8 +524,8 @@ function parseHand(t) {
     }
     if (["пара", "пары", "карманные", "карманная", "pair"].includes(tok)) pair = true;
     else if ((tok === "два" || tok === "две") && i + 1 < toks.length && PLURAL.test(toks[i + 1])) pair = true;
-    else if (OFFSUIT.test(tok)) suit = 'o';
-    else if (SUITED.test(tok)) suit = 's';
+    else if (isOff(tok)) { suit = 'o'; lastOff = true; }
+    else if (isSuited(tok)) { if (!wasOff) suit = 's'; }   // "off suit" не считаем сьютедом
     else {
       const r = rankOf(tok);
       if (r) { ranks.push(r); if (PLURAL.test(tok)) pair = true; }
@@ -539,7 +569,11 @@ function decide(key, hand) {
 // -> {ok, understood, say, lines:[{hand,text,group}]}
 function answer(text) {
   const p = parse(text);
-  if (!p) return { ok: false, understood: "не распознал", say: "Не понял, повтори", lines: [] };
+  if (!p) {
+    const [t, poss] = findPositions(norm(text));
+    const h = parseHand(t);
+    return { ok: false, understood: `не разобрал (позиции: ${poss.join(',') || '—'}; карты: ${h ? h.join('/') : '—'})`, say: "Не понял, повтори", lines: [] };
+  }
   const [poss, hands] = p;
   const [key, mode] = chartKey(poss);
   if (!key || !CHARTS[key]) return { ok: false, understood: poss.join(" "), say: "Такого чарта нет", lines: [] };
