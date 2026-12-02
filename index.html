@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Чарт-ассистент</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  body { margin: 0; background: #0b0e16; color: #e4eaf5; min-height: 100vh; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  h1 { font-size: 1.2rem; margin: 4px 0 0; font-weight: 600; }
+  #status { color: #7983a0; font-size: .85rem; min-height: 1.2em; text-align: center; }
+  #mic { width: 150px; height: 150px; border-radius: 50%; border: 2px solid #5b78b0; background: #1a2132; color: #e4eaf5; font-size: 1rem; font-weight: 600; cursor: pointer; }
+  #mic.on { background: #2f4066; box-shadow: 0 0 30px #2f4a8a99; }
+  #answer { width: 100%; max-width: 520px; min-height: 130px; border-radius: 20px; padding: 18px; background: #121826; border: 1px solid #293040; text-align: center; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+  #answer .big { font-size: 2rem; font-weight: 700; }
+  #answer .small { font-size: .9rem; color: #929dbb; }
+  .g-raise { color: #4ade80; } .g-call { color: #facc15; } .g-fold { color: #f87171; } .g-mix { color: #e4eaf5; }
+  .row { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+  input[type=text] { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid #293040; background: #121826; color: #e4eaf5; font-size: 1rem; }
+  button.ok { padding: 12px 18px; border-radius: 12px; border: 1px solid #5b78b0; background: #2f4066; color: #fff; font-size: 1rem; }
+  label { color: #929dbb; font-size: .9rem; display: flex; align-items: center; gap: 8px; }
+  #hist { width: 100%; max-width: 520px; font-size: .85rem; color: #7983a0; display: flex; flex-direction: column; gap: 6px; }
+  #hist div { border-bottom: 1px solid #1f2638; padding-bottom: 6px; }
+  details { width: 100%; max-width: 520px; color: #7983a0; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Чарт-ассистент</h1>
+<div id="status">Нажми кнопку и скажи фразу</div>
+<button id="mic">🎤<br>Говорить</button>
+<label><input type="checkbox" id="auto"> Авто-режим (слушать снова после ответа)</label>
+<div id="answer"><div class="small">Ответ появится здесь</div></div>
+<div class="row"><input type="text" id="txt" placeholder="или напиши / надиктуй клавиатурой"><button class="ok" id="go">ОК</button></div>
+<div id="hist"></div>
+<details><summary>Как говорить</summary>
+<p>Open: «кат офф король дама сьютед».<br>
+3-бет: «сб против баттона туз король оффсьют» (оппонент открылся раньше меня).<br>
+Против 3-бета: «баттон против сб дама дама» (оппонент ходит после меня, он меня 3-бетит).<br>
+Позиции: утг, хайджек, кат офф, баттон, сб, бб. Без масти ответ даётся для обеих.</p></details>
+
+<script>
+const CHARTS = {
+
+        // ---------- UTG ----------
+        'UTG_OR': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99',
+			'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s',
+			'KQs', 'KJs', 'KTs', 
+			'QJs', 'QTs',
+			'AKo', 'AQo', 'AJo',
+			'KQo', ],
+			
+			raise_fish: ['88', 'A2s', 'K9s', 'K8s', 'ATo', 'KJo', ],
+            call: []
+        },
+        'UTG_vs3bet_HJ': {
+            raise: ['AA', 'KK', 'AKs', 'AKo'],
+            call: ['QQ', 'AQs'],
+			fourbet: []
+        },
+        'UTG_vs3bet_CO': {
+            raise: ['AA', 'KK', 'AKs', 'AKo', 'KJs', 'AJs'],
+            call: ['QQ', 'JJ', 'AQs', ],
+			fourbet: [ ]
+        },
+        'UTG_vs3bet_BTN': {
+            raise: ['AA', 'KK', 'AKs', 'AKo', 'KJs', 'AJs'],
+            call: ['QQ', 'JJ', 'AQs', ],
+			fourbet: [ ]
+        },
+        'UTG_vs3bet_SB': {
+            raise: ['AA', 'KK', 'AKs',],
+            call: ['QQ', 'AQs', 'AKo']
+        },
+        'UTG_vs3bet_BB': {
+            raise: ['AA', 'KK', 'AKs',],
+            call: ['QQ', 'AQs', 'AKo']
+        },
+
+        // ---------- HJ ----------
+        'HJ_OR': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77',
+			'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s',
+			'KQs', 'KJs', 'KTs', 'K9s', 
+			'QJs', 'QTs', 
+			'JTs',
+			'AKo', 'AQo', 'AJo', 'ATo',
+			'KQo', 'KJo'],
+			
+			raise_fish: [ 'K8s', 'K7s', 'K6s', 'K5s', 'K4s', 'Q9s', 'KTo', 'QJo',],
+            call: []
+        },
+        'HJ_vsOR_UTG': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+					'AKs', 'AQs',
+					'KQs',
+					'AKo', ],
+            allin: [],
+			fourbet: []
+        },
+        'HJ_vs3bet_CO': {
+            raise: ['AA', 'KK', 'QQ', 'AKs', 'KJs', 'KTs', 'AJs', 'AKo',],
+            call: ['JJ', 'AQs']
+        },
+        'HJ_vs3bet_BTN': {
+            raise: ['AA', 'KK', 'QQ', 'AKs', 'AJs', 'KQs', 'KJs', 'KTs', 'AKo',],
+            call: ['JJ', 'AQs', ]
+        },
+        'HJ_vs3bet_SB': {
+            raise: ['AA', 'KK', 'QQ', 'AKs', 'KTs',  'AKo',],
+            call: ['JJ', 'AQs',]
+        },
+        'HJ_vs3bet_BB': {
+            raise: ['AA', 'KK', 'QQ', 'AKs', 'AKo',],
+            call: ['AQs', 'KQs', 'AJs',]
+        },
+
+        // ---------- CO ----------
+        'CO_OR': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', '66',
+			'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s',
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s', 'K7s', 'K6s', 'K5s', 
+			'QJs', 'QTs', 'Q9s', 
+			'JTs', 'J9s',
+			'AKo', 'AQo', 'AJo', 'ATo',
+			'KQo', 'KJo', 'KTo',
+			'QJo',],
+			
+			raise_fish: ['K4s', 'K3s', 'J8s', 'T9s', 'A9o', 'A8o', 'A5o', 'QTo', 'JTo', '55',],
+            call: []
+        },
+        'CO_vsOR_UTG': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+					'AKs', 'AQs', 'AJs', 
+					'KQs', 'KJs',
+					'AKo',],
+            allin: [],
+			fourbet: []
+        },
+        'CO_vsOR_HJ': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+					'AKs', 'AQs', 'AJs',
+					'KQs', 'KJs',
+					'AKo', 'AQo',
+					'KQo'],
+            allin: [],
+			fourbet: []
+        },
+        'CO_vs3bet_BTN': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'KJs', 'ATs', 'KTs', 'AQo'],
+            call: ['TT', 'AQs', 'KQs', 'AJs']
+        },
+        'CO_vs3bet_SB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', 'KTs'],
+            call: ['AQs', 'AJs', 'KQs', ]
+        },
+        'CO_vs3bet_BB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'AKs', 'AKo', ],
+            call: ['AQs', 'AJs', 'KQs', ]
+        },
+
+        // ---------- BTN ----------
+        'BTN_OR': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', '66', '55', '44', 
+			'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s',
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s', 'K7s', 'K6s', 'K5s', 'K4s', 'K3s', 'K2s',
+			'QJs', 'QTs', 'Q9s', 'Q8s', 'Q7s',
+			'JTs', 'J9s', 'J8s',
+			'T9s', 'T8s', 'T7s',
+			'98s',
+			'AKo', 'AQo', 'AJo', 'ATo', 'A9o', 'A8o', 'A7o', 'A5o', 
+			'KQo', 'KJo', 'KTo', 'K9o', 
+			'QJo', 'QTo', 
+			'JTo',],
+			
+			raise_fish: [ 'Q6s', 'Q5s', 'Q4s', 'J7s', 'J5s', '97s', '87s', '76s', '65s',
+			'A6o', 'A4o', 'A3o', 'Q9o', 'J9o', 'T9o',
+			'33'],
+            call: []
+        },
+        'BTN_vsOR_UTG': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+					'AKs', 'AQs', 
+					'KQs', 
+					'AKo', 'AQo'],
+            allin: [],
+			fourbet: []
+        },
+        'BTN_vsOR_HJ': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+					'AKs', 'AQs', 'AJs', 'ATs',
+					'KQs', 'KJs', 'KTs',
+					'AKo', 'AQo',
+					'KQo'],
+            allin: [],
+			fourbet: []
+        },
+        'BTN_vsOR_CO': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', 
+					'AKs', 'AQs', 'AJs', 'ATs', 
+					'KQs', 'KJs', 
+					'QJs',
+					'AKo', 'AQo', 'AJo',
+					'KQo'],
+            allin: [],
+			fourbet: []
+        },
+        'BTN_vs3bet_SB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',   
+					'AKs', 'AQs', 'A8s',
+					'AKo', 
+					'KQo'],
+            call:  ['TT', '99', '88',
+					'AJs', 'ATs',
+					'KQs', 'KJs',
+					'AQo',]
+        },
+        'BTN_vs3bet_BB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+					'AKs',
+					'AKo', 
+					'KQo'],
+            call:  ['TT', '99', 
+					'AQs', 'AJs', 'ATs',
+					'KQs', 'KJs', 'KTs',  
+					'QJs',
+					'AQo',]
+        },
+
+        // ---------- SB ----------
+        'SB_OR': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77', '66', '55', '44', '33', '22',
+			'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s',
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s', 'K7s', 'K6s', 'K5s', 'K4s', 'K3s', 'K2s',
+			'QJs', 'QTs', 'Q9s', 'Q8s', 'Q7s', 'Q6s', 'Q5s', 'Q4s', 'Q3s', 
+			'JTs', 'J9s', 'J8s', 'J7s', 'J6s',  
+			'T9s', 'T8s', 'T7s', 'T6s',
+			'98s', '97s', '96s',
+			'87s', '86s', 
+			'76s', '75s',
+			'65s', 
+			'54s',
+			'AKo', 'AQo', 'AJo', 'ATo', 'A9o', 'A8o', 'A7o', 'A6o', 'A5o', 'A4o', 
+			'KQo', 'KJo', 'KTo', 'K9o', 
+			'QJo', 'QTo', 'Q9o', 
+			'JTo', 'J9o',
+			'T9o'],
+			
+			raise_fish: ['Q2s', 
+			'J5s', 'J4s', '85s', '64s',
+			'A3o', 'A2o', 'K8o',],
+            call: []
+        },
+        'SB_vsOR_UTG': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+					'AKs', 'AQs', 'AJs', 'ATs',
+					'KQs', 'KJs',
+					'AKo',],
+            call: []
+        },
+        'SB_vsOR_HJ': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', 
+					'AKs', 'AQs', 'AJs', 'ATs', 
+					'KQs', 'KJs', 'KTs', 'QJs',
+					'AKo', 'AQo',],
+            call: []
+        },
+        'SB_vsOR_CO': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', 
+					'AKs', 'AQs', 'AJs', 'ATs', 
+					'KQs', 'KJs', 'KTs',
+					'QJs',
+					'AKo', 'AQo',
+					'KQo'],
+            call: []
+        },
+        'SB_vsOR_BTN': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88',
+					'AKs', 'AQs', 'AJs', 'ATs', 'A9s', 'A8s', 'A5s', 'A4s',
+					'KQs', 'KJs', 'KTs', 
+					'QJs', 'QTs',
+					'JTs',
+					'AKo', 'AQo', 'AJo', 
+					'KQo', 'KJo'],
+            call: []
+        },
+        'SB_vs3bet_BB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+					'AKs', 'AQs', 'A5s', 'A4s',
+					'AKo', 'AJo', 'AQo', 'ATo',
+					'KQo'],
+            call:  ['99', '88', 
+					'AJs', 'ATs', 
+					'KQs', 'KJs', 'KTs',
+					'QJs', 'QTs',  
+					'JTs',],
+			fourbet: []
+        },
+
+        // ---------- BB ----------
+        'BB_vsOR_UTG': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+			'AKs', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s', 
+			'AKo'],
+            call: ['TT', '99', '88', '77', '66', '55', '44', '33', '22',
+			'AQs', 'AJs', 'ATs', 'A9s', 
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s',
+			'QJs', 'QTs', 'Q9s', 
+			'JTs', 'J9s',
+			'T9s', 'T8s', 
+			'98s', '97s', 
+			'87s', '86s', 
+			'76s', '75s',
+			'65s', '64s',
+			'54s',
+			'AQo', 'AJo',
+			'KQo' ],
+			allin: [],
+			fourbet: []
+        },
+        'BB_vsOR_HJ': {
+            raise: ['AA', 'KK', 'QQ', 'JJ',
+			'AKs', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s', 
+			'K7s', 'K6s', 'K5s', 'K4s',
+			'AKo'],
+            call: ['TT', '99', '88', '77', '66', '55', '44', '33', '22',
+			'AQs', 'AJs', 'ATs', 'A9s', 
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s',
+			'QJs', 'QTs', 'Q9s', 
+			'JTs', 'J9s',
+			'T9s', 'T8s', 
+			'98s', '97s', 
+			'87s', '86s', 
+			'76s', '75s',
+			'65s', '64s',
+			'54s',
+			'AQo', 'AJo', 'ATo',
+			'KQo', 'KJo' ],
+			allin: [],
+			fourbet: []
+        },
+        'BB_vsOR_CO': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+			'AKs', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s', 
+			'K6s', 'K5s', 'K4s', 'K3s', 'K2s',
+			'Q8s',
+			'AKo',
+			'KQo' ],
+            call: ['99', '88', '77', '66', '55', '44', '33', '22',
+			'AQs', 'AJs', 'ATs', 'A9s', 
+			'KQs', 'KJs', 'KTs', 'K9s', 'K8s', 'K7s',
+			'QJs', 'QTs', 'Q9s', 
+			'JTs', 'J9s', 'J8s',
+			'T9s', 'T8s', 
+			'98s', '97s', 
+			'87s', '86s', 
+			'76s', '75s',
+			'65s', '64s',
+			'54s', '53s',
+			'43s',
+			'AQo', 'AJo', 'ATo',
+			'KJo', 'KTo',
+			'QJo',
+			],
+			allin: [],
+			fourbet: []
+        },
+        'BB_vsOR_BTN': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+			'AKs', 'AQs', 'A5s', 'A4s', 'A3s', 'A2s', 
+			'KQs', 'K6s', 'K5s', 'K4s', 'K3s', 'K2s',
+			'Q8s', 'Q7s', 'Q6s', 'Q5s', 'Q4s', 'Q3s', 'Q2s',
+			'J7s',
+			'AKo', 'AQo',
+			'K9o',
+			'QTo',
+			'JTo',],
+            call: ['99', '88', '77', '66', '55', '44', '33', '22',
+			'AJs', 'ATs', 'A9s', 'A8s', 'A7s', 'A6s',
+			'KJs', 'KTs', 'K9s', 'K8s', 'K7s',
+			'QJs', 'QTs', 'Q9s', 
+			'JTs', 'J9s', 'J8s',
+			'T9s', 'T8s', 'T7s',
+			'98s', '97s', 
+			'87s', '86s', 
+			'76s', '75s',
+			'65s', '64s',
+			'54s', '53s',
+			'43s',
+			'AJo', 'ATo', 'A9o', 'A8o',
+			'KQo', 'KJo', 'KTo',
+			'QJo',
+			],
+			allin: [],
+			fourbet: []
+        },
+        'BB_vsOR_SB': {
+            raise: ['AA', 'KK', 'QQ', 'JJ', 'TT',
+			'AKs', 'AQs', 'AJs', 'A5s', 'A4s', 'A3s', 'A2s', 
+			'KQs', 'KJs', 'K5s', 'K4s', 'K3s', 'K2s',
+			'QJs', 'Q5s', 'Q4s', 'Q3s', 'Q2s',
+			'JTs', 'J6s', 'J5s',
+			'T9s',
+			'76s',
+			'65s',
+			'54s',
+			'AKo', 'AQo', 'A8o', 'A5o',
+			'K9o',
+			'QTo',
+			'JTo',],
+            call: ['99', '88', '77', '66', '55', '44', '33', '22',
+			'ATs', 'A9s', 'A8s', 'A7s', 'A6s',
+			'KTs', 'K9s', 'K8s', 'K7s', 'K6s',
+			'QTs', 'Q9s', 'Q8s', 'Q7s', 'Q6s', 
+			'J9s', 'J8s', 'J7s',
+			'T8s', 'T7s',
+			'98s', '97s', '96s',
+			'87s', '86s', 
+			'75s',
+			'64s',
+			'53s',
+			'43s',
+			'AJo', 'ATo', 'A9o',
+			'KQo', 'KJo', 'KTo',
+			'QJo',
+			],
+			allin: [],
+			fourbet: []
+        }
+    };
+
+const POS_ORDER = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
+const RANKS_STR = "AKQJT98765432";
+const PRIORITY = ["allin", "fourbet", "raise", "raise_fish", "call"];
+
+const W = '[\\p{L}\\p{N}_]';
+const fw = s => s.replace(/\\w/g, W);
+const B1 = '(?<![\\p{L}\\p{N}_])', B2 = '(?![\\p{L}\\p{N}_])';
+
+const POS_PATTERNS = [
+  ["UTG", "utg\\w*|утг\\w*|утж\\w*|ютг\\w*|ют[иы]\\s?дж[иы]\\w*|андер\\s?зе\\s?ган"],
+  ["HJ",  "hj|хж|хай\\s?дж[еэ]к\\w*|хай\\s?дж[еэ]й\\w*|хи\\s?дж[еэ]й|эйч\\s?дж[еэ]й"],
+  ["CO",  "co|cutoff|к[аэ]т+\\s?оф+\\w*|кутоф+\\w*|ко"],
+  ["BTN", "btn|бтн\\w*|button|бат+он\\w*|бат+н\\w*|кнопк\\w*|дилер\\w*"],
+  ["SB",  "sb|сб|смол+\\w*|малый|малого|эсби"],
+  ["BB",  "bb|бб|биг\\w*|больш\\w+|биби"]
+].map(([c, p]) => [c, new RegExp(B1 + '(' + fw(p) + ')' + B2, 'gu')]);
+
+const FACE = [
+  [/^(королев|queen|квин)/, "Q"], [/^(коро|каро|king|кинг)/, "K"], [/^(туз|ace|эйс)/, "A"],
+  [/^дам/, "Q"], [/^(вал|jack|джек)/, "J"], [/^(десят|ten$|тен$|10$)/, "T"],
+  [/^(девят|9$)/, "9"], [/^(восьм|восем|8$)/, "8"], [/^(сем|7$)/, "7"], [/^(шест|6$)/, "6"],
+  [/^(пят|5$)/, "5"], [/^(четыр|четвер|4$)/, "4"], [/^(трой|три$|3$)/, "3"],
+  [/^(двойк|дв[аеo]$|2$)/, "2"]
+];
+const PLURAL = /^(туз(ы|ов)|коро(ли|лей)|каро(ли|лей)|дам(ы|$)|вал[е]т(ы|ов)|(десят|девят|восьм|сем|шест|пят|четвер|трой|двой)(ки|ок)|семер(ки|ок)|восьмер(ки|ок)|девятк(и|ок)|шестер(ки|ок)|пятер(ки|ок)|четвер(ки|ок))/;
+const OFFSUIT = /^(оф+с?ь?ют|оф+сют|разн|offsuit|off$|o$)/;
+const SUITED = /^(сь?ютед|сьют|сют|суит|одномаст|одной|suited|s$)/;
+
+function norm(text) {
+  let t = text.toLowerCase().replace(/ё/g, 'е').replace(/-/g, ' ');
+  t = t.replace(/[^\p{L}\p{N}_\s]/gu, ' ');
+  t = t.replace(new RegExp(B1 + '(три|3|четыре|4)\\s?бет' + W + '*', 'gu'), ' ');
+  return t;
+}
+
+function findPositions(t) {
+  for (const [c, re] of POS_PATTERNS) t = t.replace(re, ` pos_${c.toLowerCase()} `);
+  const found = [...t.matchAll(/pos_([a-z]+)/g)].map(m => m[1].toUpperCase());
+  t = t.replace(/pos_[a-z]+/g, ' ');
+  return [t, found];
+}
+
+function rankOf(tok) {
+  for (const [re, r] of FACE) if (re.test(tok)) return r;
+  return null;
+}
+
+function parseHand(t) {
+  const toks = t.split(/\s+/).filter(Boolean);
+  let ranks = [], suit = null, pair = false;
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i];
+    const m = tok.match(/^([akqjt2-9])([akqjt2-9])([so]?)$/);
+    if (m && !ranks.length) { ranks = [m[1].toUpperCase(), m[2].toUpperCase()]; suit = m[3] || null; continue; }
+    if (/^\d{3,}$/.test(tok)) {            // браузер склеил числа: "109" -> T9
+      let s = tok;
+      while (s.length) {
+        if (s.startsWith('10')) { ranks.push('T'); s = s.slice(2); }
+        else { if (s[0] >= '2' && s[0] <= '9') ranks.push(s[0]); s = s.slice(1); }
+      }
+      continue;
+    }
+    if (["пара", "пары", "карманные", "карманная", "pair"].includes(tok)) pair = true;
+    else if ((tok === "два" || tok === "две") && i + 1 < toks.length && PLURAL.test(toks[i + 1])) pair = true;
+    else if (OFFSUIT.test(tok)) suit = 'o';
+    else if (SUITED.test(tok)) suit = 's';
+    else {
+      const r = rankOf(tok);
+      if (r) { ranks.push(r); if (PLURAL.test(tok)) pair = true; }
+    }
+  }
+  if (ranks.length === 1 && pair) ranks = [ranks[0], ranks[0]];
+  if (ranks.length !== 2) return null;
+  const [a, b] = [...ranks].sort((x, y) => RANKS_STR.indexOf(x) - RANKS_STR.indexOf(y));
+  if (a === b) return [a + a];
+  if (suit) return [a + b + suit];
+  return [a + b + 's', a + b + 'o'];
+}
+
+function parse(text) {
+  const [t, poss] = findPositions(norm(text));
+  const hands = parseHand(t);
+  if (!poss.length || !hands || poss.length > 2) return null;
+  return [poss, hands];
+}
+
+function chartKey(poss) {
+  if (poss.length === 1) return [`${poss[0]}_OR`, "OR"];
+  const [hero, opp] = poss;
+  if (hero === opp) return [null, null];
+  if (POS_ORDER.indexOf(opp) > POS_ORDER.indexOf(hero)) return [`${hero}_vs3bet_${opp}`, "3B"];
+  return [`${hero}_vsOR_${opp}`, "OR_FACING"];
+}
+
+const WORDS = {
+  OR: { raise: "Открываем", raise_fish: "Открываем, только если на блайндах фиш", allin: "Открываем", fourbet: "Открываем", call: "Открываем" },
+  OR_FACING: { raise: "Три-бет", call: "Колл", raise_fish: "Три-бет против фишей", allin: "Три-бет, если оппонент мало фолдит", fourbet: "Три-бет или колл" },
+  "3B": { raise: "Четыре-бет", call: "Колл", raise_fish: "Четыре-бет против фишей", allin: "Четыре-бет, если оппонент мало фолдит", fourbet: "Четыре-бет или колл" }
+};
+
+function decide(key, hand) {
+  const groups = CHARTS[key];
+  for (const g of PRIORITY) if ((groups[g] || []).includes(hand)) return g;
+  return "fold";
+}
+
+// -> {ok, understood, say, lines:[{hand,text,group}]}
+function answer(text) {
+  const p = parse(text);
+  if (!p) return { ok: false, understood: "не распознал", say: "Не понял, повтори", lines: [] };
+  const [poss, hands] = p;
+  const [key, mode] = chartKey(poss);
+  if (!key || !CHARTS[key]) return { ok: false, understood: poss.join(" "), say: "Такого чарта нет", lines: [] };
+  const lines = hands.map(h => {
+    const g = decide(key, h);
+    return { hand: h, group: g, text: g === "fold" ? "Пас" : WORDS[mode][g] };
+  });
+  let say;
+  if (lines.length === 2) say = lines[0].text === lines[1].text ? `Любая масть: ${lines[0].text}` : `Сьютед: ${lines[0].text}. Оффсьют: ${lines[1].text}`;
+  else say = lines[0].text;
+  return { ok: true, understood: `${key} ${hands.join("/")}`, say, lines };
+}
+
+if (typeof module !== 'undefined') module.exports = { answer, parse };
+
+/* ---------------------------- UI ---------------------------- */
+if (typeof document !== 'undefined') {
+  const $ = id => document.getElementById(id);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, listening = false, wantStop = false;
+
+  const status = s => { $('status').textContent = s; };
+
+  function groupClass(g) {
+    if (g === 'fold') return 'g-fold';
+    if (g === 'call') return 'g-call';
+    return 'g-raise';
+  }
+
+  function show(raw, r) {
+    const box = $('answer');
+    box.innerHTML = '';
+    if (r.lines.length === 1) {
+      const d = document.createElement('div'); d.className = 'big ' + groupClass(r.lines[0].group); d.textContent = r.lines[0].text; box.appendChild(d);
+    } else if (r.lines.length === 2 && r.lines[0].text === r.lines[1].text) {
+      const d = document.createElement('div'); d.className = 'big ' + groupClass(r.lines[0].group); d.textContent = r.lines[0].text + ' (любая масть)'; box.appendChild(d);
+    } else if (r.lines.length === 2) {
+      for (const l of r.lines) {
+        const d = document.createElement('div'); d.className = 'big ' + groupClass(l.group);
+        d.textContent = (l.hand.endsWith('s') ? 'Сьютед: ' : 'Оффсьют: ') + l.text; box.appendChild(d);
+      }
+    } else {
+      const d = document.createElement('div'); d.className = 'big g-fold'; d.textContent = r.say; box.appendChild(d);
+    }
+    const s = document.createElement('div'); s.className = 'small'; s.textContent = '«' + raw + '» → ' + r.understood; box.appendChild(s);
+    const h = document.createElement('div'); h.textContent = `«${raw}» → ${r.understood} → ${r.say}`;
+    $('hist').prepend(h);
+    while ($('hist').children.length > 8) $('hist').lastChild.remove();
+  }
+
+  function speak(text, cb) {
+    if (!('speechSynthesis' in window)) { if (cb) cb(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ru-RU'; u.rate = 1.15;
+    u.onend = () => { if (cb) cb(); };
+    u.onerror = () => { if (cb) cb(); };
+    speechSynthesis.speak(u);
+  }
+
+  function handle(alts) {
+    // берём первый вариант распознавания, который удалось разобрать
+    let raw = alts[0], r = answer(alts[0]);
+    if (!r.ok) {
+      for (const a of alts.slice(1)) { const rr = answer(a); if (rr.ok) { raw = a; r = rr; break; } }
+    }
+    show(raw, r);
+    speak(r.say, () => { if ($('auto').checked && !wantStop) setTimeout(startRec, 200); });
+  }
+
+  function setBtn() {
+    $('mic').classList.toggle('on', listening);
+    $('mic').innerHTML = listening ? '🎤<br>Слушаю…' : '🎤<br>Говорить';
+  }
+
+  function startRec() {
+    if (!SR) { status('Этот браузер не поддерживает распознавание речи. Открой в Chrome на Android.'); return; }
+    if (listening) return;
+    rec = new SR();
+    rec.lang = 'ru-RU'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
+    rec.onstart = () => { listening = true; setBtn(); status('Говори…'); };
+    rec.onresult = e => handle([...e.results[0]].map(a => a.transcript));
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { wantStop = true; status('Нет доступа к микрофону. Разреши его в настройках сайта (нужен https).'); }
+      else if (e.error === 'no-speech') status('Ничего не услышал');
+      else status('Ошибка: ' + e.error);
+    };
+    rec.onend = () => {
+      listening = false; setBtn();
+      if ($('auto').checked && !wantStop && !speechSynthesis.speaking) setTimeout(startRec, 300);
+    };
+    try { rec.start(); } catch (err) { status('Не удалось запустить: ' + err.message); }
+  }
+
+  $('mic').onclick = () => {
+    if (listening) { wantStop = true; rec.stop(); return; }
+    wantStop = false; startRec();
+  };
+  $('go').onclick = () => { const v = $('txt').value.trim(); if (v) { handle([v]); $('txt').value = ''; } };
+  $('txt').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+}
+</script>
+</body>
+</html>
